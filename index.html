@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#111922">
+  <title>JournAAl – Altijd op de hoogte</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="screen" aria-label="JournAAl nieuwsscherm">
+    <header>
+      <div class="brand"><div class="wordmark">Journ<span>AA</span>l<span class="dot">.</span></div><div class="tagline">Altijd op de hoogte</div></div>
+      <div class="clock"><time id="clock">--:--</time><span id="date"></span></div>
+      <button id="fullscreen" class="icon-btn" type="button" aria-label="Volledig scherm" title="Volledig scherm">⛶</button>
+    </header>
+    <div class="stage">
+      <section class="video-area" aria-label="Videospeler">
+        <iframe id="player" title="Officiële YouTube-videospeler" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        <noscript>Schakel JavaScript in om de video's af te spelen.</noscript>
+      </section>
+      <aside class="sidebar">
+        <div class="channel-title">NU IN BEELD</div>
+        <div class="now" id="now">NOS Nieuws</div>
+        <p id="description">Drie recente nieuwsfragmenten van de NOS.</p>
+        <a id="source" href="https://www.youtube.com/@NOS" target="_blank" rel="noopener noreferrer">Open bij NOS ↗</a>
+        <div class="divider"></div>
+        <div class="channel-title">HIERNA</div>
+        <div class="next" id="next">Journaal in Makkelijke Taal</div>
+        <div class="sequence" aria-label="Volgorde">
+          <span id="dot0" class="step active">1</span><span id="dot1" class="step">2</span><span id="dot2" class="step">3</span><span class="line"></span><span id="dot3" class="step">4</span>
+          <span class="loop" title="Doorlopend herhalen">↻</span>
+        </div>
+        <div class="aside-bottom"><a class="npo" href="https://npo.nl/start/serie/nos-journaal/afleveringen" target="_blank" rel="noopener noreferrer">Volledige tv-uitzending op NPO Start ↗</a></div>
+      </aside>
+    </div>
+    <footer>
+      <div class="controls">
+        <button id="sound" type="button" aria-label="Geluid aanzetten" title="Geluid aanzetten">Geluid aan</button>
+        <button id="skip" type="button" title="Volgende video">Volgende ›</button>
+      </div>
+      <div class="status-wrap" aria-live="polite">
+        <div id="status">De uitzendingen worden automatisch geladen…</div>
+        <div class="progress" role="progressbar" aria-label="Afspeelvoortgang" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress"><div id="bar"></div></div>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>
