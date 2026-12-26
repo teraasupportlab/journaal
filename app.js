@@ -1,24 +1,16 @@
 "use strict";
-const CHANNELS = [
-  {channel:"UC5xziMuoFAOpX9mwUVhe2Jw", name:"NOS Nieuws", count:3, url:"https://www.youtube.com/@NOS/videos"},
-  {channel:"UCch2JvY2ZSwcjf5gb93HGQw", name:"NOS Journaal in Makkelijke Taal", count:1, url:"https://www.youtube.com/@NOSJournaalinMakkelijkeTaal/videos"}
+const CHANNELS=[
+  {name:"NOS Nieuws", count:3, url:"https://www.youtube.com/@NOS/videos", lists:["UULF5xziMuoFAOpX9mwUVhe2Jw","UU5xziMuoFAOpX9mwUVhe2Jw"]},
+  {name:"Journaal in Makkelijke Taal", count:1, url:"https://www.youtube.com/@NOSJournaalinMakkelijkeTaal/videos", lists:["UUch2JvY2ZSwcjf5gb93HGQw"]}
 ];
 const $=id=>document.getElementById(id);
-const valid=id=>/^[\w-]{11}$/.test(id||"");
-let player, ready=false, source=0, phase="boot", candidates=[], seen=new Set(), completed=0, active="", title="";
-let serial=0, timer=0, poll=0, reloader=0, oldList="", cued=false, attempt=0, havePlayed=false;
-let lastTime=-1, lastMovement=Date.now(), failures=0, sourceSuccesses=0;
-let playlistOptions=[], playlistIndex=0, playlistOffset=0, lastPlaylistKey="", playlistKey="";
-let playlistError=false, lastPlaylistSource=1;
-const regularLists=[
-  {listType:"playlist",list:"UULF5xziMuoFAOpX9mwUVhe2Jw",label:"reguliere NOS-video's"},
-  {listType:"playlist",list:"UU5xziMuoFAOpX9mwUVhe2Jw",label:"alle NOS-uploads"},
-  {listType:"user_uploads",list:"NOS",label:"NOS-kanaal"}
-];
-const offsets=[0,1,3];
-let wantSound=new URLSearchParams(location.search).get("geluid")==="aan", muted=!wantSound;
+let player=null, apiReady=false, ready=false, source=0, completed=0, listIndex=0, position=0, phase="boot";
+let session=0, timer=0, watchdog=0, retries=0, skipped=0, missing=0, failures=0, active="", title="", played=false, seen=new Set(), tried=new Set();
+let lastTime=-1, lastMovement=0, everPlayed=false;
+let muted=new URLSearchParams(location.search).get("geluid")!=="aan";
 const status=s=>$("status").textContent=s;
-const clear=()=>{clearTimeout(timer);clearInterval(poll);timer=0;poll=0;};
+const clearTimer=()=>{clearTimeout(timer);timer=0;};
+const later=(fn,ms)=>{clearTimer();const token=session;timer=setTimeout(()=>{if(token===session)fn();},ms);};
 function now(){
   const time=new Date(), zone="Europe/Amsterdam";
   $("clock").textContent=new Intl.DateTimeFormat("nl-NL",{timeZone:zone,hour:"2-digit",minute:"2-digit"}).format(time);
@@ -27,7 +19,7 @@ function now(){
 now();setInterval(now,1000);
 function progress(p){p=Math.round(Math.min(100,Math.max(0,p||0)));$("bar").style.width=p+"%";$("progress").setAttribute("aria-valuenow",p);}
 function applySound(){
-  if(ready){try{muted?player.mute():player.unMute();}catch{}}
+  if(ready&&player){try{muted?player.mute():player.unMute();}catch{}}
   $("sound").textContent=muted?"Geluid aan":"Geluid uit";
   $("sound").setAttribute("aria-label",muted?"Geluid aanzetten":"Geluid uitzetten");
 }
@@ -42,194 +34,173 @@ function display(){
   progress(0);
 }
 function getData(){try{return player.getVideoData()||{}}catch{return {}}}
-function getList(){try{return (player.getPlaylist()||[]).filter(valid)}catch{return []}}
-function cycleSource(i){
-  if(!ready)return;
-  clear();++serial;
-  source=i;phase="playlist";completed=0;active="";title="";seen=new Set();candidates=[];cued=false;sourceSuccesses=0;
-  playlistOptions=i===0?regularLists:[{listType:"playlist",list:CHANNELS[i].channel.replace(/^UC/,"UU"),label:"Makkelijke Taal"}];
-  playlistIndex=0;playlistOffset=0;
-  display();requestPlaylist();
-}
-function requestPlaylist(){
-  clear();
-  if(playlistIndex>=playlistOptions.length)return finishSource();
-  const choice=playlistOptions[playlistIndex];
-  const index=source===0?offsets[playlistOffset]:0;
-  playlistKey=choice.listType+":"+choice.list;
-  const token=++serial;
-  phase="playlist";cued=false;playlistError=false;active="";title="";
-  oldList=getList().join(",");
-  status("Nieuwste video's zoeken · "+choice.label+"…");
-  try{
-    player.cuePlaylist({listType:choice.listType,list:choice.list,index,startSeconds:0});
-  }catch{return tryNextPlaylist();}
-  poll=setInterval(()=>{
-    if(token!==serial||phase!=="playlist")return;
-    const ids=getList();
-    // A previous cue may return the old list for a moment. Wait for a new
-    // list or for confirmation that the requested list has been cued.
-    const different=ids.join(",")!==oldList;
-    const sameConfirmed=lastPlaylistSource===source&&cued;
-    if(ids.length&&((different&&(cued||playlistError))||sameConfirmed||(cued&&!lastPlaylistKey))){
-      lastPlaylistKey=playlistKey;lastPlaylistSource=source;clear();
-      candidates=[...new Set(ids)].filter(v=>!seen.has(v)).slice(0,40);
-      if(!candidates.length)return tryNextPlaylist(true);
-      pickNext();
-    }else if(playlistError && source===0){
-      // An unavailable first upload need not make the entire channel unusable.
-      // Let the player publish the new list before retrying at another index.
-      if(Date.now()-lastMovement>1500)tryNextPlaylist();
-    }
-  },300);
-  timer=setTimeout(()=>{if(token===serial&&phase==="playlist")tryNextPlaylist();},source===0?10000:18000);
-}
-function tryNextPlaylist(exhausted=false){
-  clear();++serial;phase="between";
-  if(source===0&& !exhausted && playlistOffset+1<offsets.length){
-    playlistOffset++;
-  }else{
-    playlistIndex++;playlistOffset=0;
-  }
-  if(playlistIndex>=playlistOptions.length)return sourceFailed("Geen afspeelbare video's uit deze bron.");
-  requestPlaylist();
-}
-function skipTitle(t, data){
-  // Skip obvious trailers, live streams and supplementary formats. Do not select by sensitive topics.
+function getPosition(){try{const n=player.getPlaylistIndex();return Number.isInteger(n)&&n>=0?n:position;}catch{return position;}}
+function getList(){try{return player.getPlaylist()||[];}catch{return [];}}
+function skipTitle(t,data){
   const text=(t||"").toLowerCase();
   if(data.isLive===true|| /\blivestream\b|\bliveblog\b|\blive\s*[:|]/i.test(text))return true;
   if(source===0)return /rondje binnenhof|kijk op het koningshuis|verkiezingsdebat|jaaroverzicht|trailer|aflevering \d+|zo maken we|achter de schermen|abonneer/i.test(text);
   return /zo wordt het journaal|hoe (maken|wordt)|achter de schermen|herdenken we|wat vieren we|trailer|promo|uitleg over het journaal/i.test(text);
 }
-function pickNext(){
-  clear();
-  if(completed>=CHANNELS[source].count)return finishSource();
-  const id=candidates.find(v=>!seen.has(v));
-  if(!id)return source===0?tryNextPlaylist(true):finishSource();
-  active=id;seen.add(id);title="";phase="cue";attempt=0;cued=false;havePlayed=false;
-  const token=++serial;display();status("Video voorbereiden…");
-  try{player.cueVideoById({videoId:id,startSeconds:0});}
-  catch{return candidateFailed("Video niet beschikbaar.");}
-  // Wait for the individual video to be actually cued, not an earlier player's response.
-  poll=setInterval(()=>{
-    if(token!==serial||phase!=="cue")return;
-    const data=getData();const match=data.video_id===id;
-    if(match&&data.title&&(cued||player.getPlayerState?.()===5)){
-      title=data.title;clear();
-      if(skipTitle(title,data)){status("Extra video overgeslagen.");pickNext();}
-      else playActive();
-    }
-  },250);
-  timer=setTimeout(()=>{
-    if(token!==serial||phase!=="cue")return;
-    clear();const data=getData();
-    if(data.video_id===active&&data.title){title=data.title;if(skipTitle(title,data))return pickNext();}
-    // Some official players do not publish title data until playback begins.
-    playActive();
-  },6500);
+function resetCandidate(){active="";title="";played=false;lastTime=-1;lastMovement=Date.now();display();}
+function startSource(i){
+  if(!apiReady)return;
+  source=i;completed=0;listIndex=0;position=0;retries=0;skipped=0;missing=0;everPlayed=false;seen=new Set();tried=new Set();
+  createPlayer();
 }
-function playActive(){
-  clear();phase="loading";attempt=0;havePlayed=false;lastTime=-1;lastMovement=Date.now();
-  const token=++serial;applySound();status(title||"Video wordt gestart…");
-  try{player.loadVideoById({videoId:active,startSeconds:0});}
-  catch{return candidateFailed("Video kan niet worden gestart.");}
-  timer=setTimeout(()=>{if(token===serial&&phase==="loading")recoverPlayback("Start duurde te lang.");},25000);
+// A new player is created for EVERY switch of source. Its own playlist is
+// specified in the embed URL instead of being swapped with cuePlaylist/loadVideoById.
+function createPlayer(){
+  clearTimer();const token=++session;phase="loading";ready=false;resetCandidate();
+  const old=$("player");const parent=old?old.parentNode:document.querySelector(".video-area");
+  if(player){try{player.destroy();}catch{}}
+  if(old&&old.parentNode)old.remove();
+  player=null;
+  const frame=document.createElement("iframe");
+  frame.id="player";frame.title="Officiële YouTube-videospeler";
+  frame.setAttribute("allow","autoplay; encrypted-media; fullscreen; picture-in-picture");
+  frame.setAttribute("allowfullscreen","");
+  frame.setAttribute("referrerpolicy","strict-origin-when-cross-origin");
+  const url=new URL("https://www.youtube.com/embed/videoseries");
+  const params={list:CHANNELS[source].lists[listIndex],index:String(position),enablejsapi:"1",origin:location.origin,
+    autoplay:"1",mute:muted?"1":"0",playsinline:"1",rel:"0",cc_load_policy:"1",cc_lang_pref:"nl"};
+  for(const [k,v] of Object.entries(params))url.searchParams.set(k,v);
+  frame.src=url.href;parent.appendChild(frame);
+  status("Nieuwe "+CHANNELS[source].name+"-speler wordt gestart…");
+  try{
+    player=new YT.Player(frame.id,{events:{
+      onReady:e=>{if(token===session)onReady(e);},
+      onStateChange:e=>{if(token===session)onState(e);},
+      onError:e=>{if(token===session)onError(e);},
+      onAutoplayBlocked:()=>{if(token===session)retryStart("Autoplay niet toegestaan.");}
+    }});
+  }catch{return later(()=>retryStart("Speler kon niet openen."),1000);}
+  if(phase==="loading")later(()=>retryStart("Videospeler start niet."),20000);
 }
-function recoverPlayback(message){
-  if(!["loading","playing","retry"].includes(phase))return;
-  clear();const token=++serial;
-  if(attempt++>=2)return candidateFailed(message);
-  phase="retry";muted=true;applySound();
-  status(message+" Automatische nieuwe poging…");
-  timer=setTimeout(()=>{
-    if(token!==serial||phase!=="retry")return;
-    phase="loading";lastMovement=Date.now();
-    const nextToken=serial;
-    try{player.playVideo();}catch{return candidateFailed("Afspelen mislukt.");}
-    timer=setTimeout(()=>{if(nextToken===serial&&phase==="loading")recoverPlayback("Afspelen lukt niet.");},18000);
-  },3000);
+function onReady(e){
+  player=e.target||player;ready=true;applySound();
+  if(phase==="playing"||phase==="between")return;
+  phase="loading";status("Video wordt automatisch gestart…");
+  // The iframe is already pointing to the correct playlist and has autoplay/mute.
+  // Never cue or load that same video again; simply request playback.
+  try{
+    if(position>0&&getPosition()!==position){player.playVideoAt(position);}
+    else if(player.getPlayerState()===1){onState({data:1});return;}
+    else player.playVideo();
+  }catch{}
+  if(phase==="loading")later(()=>retryStart("Start duurde te lang."),15000);
 }
-function candidateFailed(message){
-  clear();++serial;phase="failed";
-  status(message+" Volgende video wordt geladen…");
-  timer=setTimeout(pickNext,2000);
-}
-function sourceFailed(message){status(message);finishSource();}
-function finishSource(){
-  clear();++serial;phase="between";active="";
-  if(sourceSuccesses===0)failures++;else failures=0;
-  const next=1-source;
-  if(failures>=2){
-    status("Beide bronnen tijdelijk niet bereikbaar. Nieuwe ronde over 35 seconden.");
-    timer=setTimeout(()=>cycleSource(0),35000);
-  }else{
-    status(next===0?"Nieuwe ronde: actuele video's ophalen…":"Journaal in Makkelijke Taal wordt opgehaald…");
-    timer=setTimeout(()=>cycleSource(next),350);
+function retryStart(message){
+  if(!["loading","playing"].includes(phase))return;
+  clearTimer();muted=true;applySound();
+  if(retries===0&&ready&&player){
+    retries=1;phase="loading";status(message+" Nieuwe gedempte poging…");
+    try{player.playVideo();}catch{}
+    if(phase==="loading")later(()=>retryStart("Afspelen lukt niet."),12000);
+    return;
   }
+  if(retries<2){
+    retries=2;status(message+" Speler wordt opnieuw opgebouwd…");
+    later(createPlayer,500);return;
+  }
+  failCandidate(message);
+}
+function nextCandidate(){
+  clearTimer();phase="between";const list=getList();
+  position++;
+  if(position>=Math.min(list.length||1000,30)||skipped>=12)return fallbackOrFinish();
+  retries=0;resetCandidate();
+  if(!ready||!player)return createPlayer();
+  phase="loading";applySound();status("Volgende video wordt gestart…");
+  // Move within this player's native playlist. No source switching or repeat cuing.
+  try{player.playVideoAt(position);}
+  catch{return createPlayer();}
+  if(phase==="loading")later(()=>retryStart("Volgende video start niet."),15000);
+}
+function failCandidate(message){
+  if(phase==="between")return;
+  clearTimer();played=false;skipped++;phase="between";status(message+" Volgende video zoeken…");
+  // If the player never became ready and gave no playlist, change playlist instead
+  // of repeating many unavailable positions on a broken player.
+  if(!ready&&!everPlayed){missing++;if(missing>=2)return fallbackOrFinish();}
+  later(nextCandidate,800);
+}
+function fallbackOrFinish(){
+  clearTimer();phase="between";
+  if(listIndex+1<CHANNELS[source].lists.length&&completed<CHANNELS[source].count){
+    listIndex++;position=0;retries=0;skipped=0;missing=0;
+    status("Alternatieve NOS-afspeellijst wordt geopend…");later(createPlayer,400);
+  }else finishSource();
+}
+function finishSource(){
+  clearTimer();phase="between";ready=false;
+  if(everPlayed)failures=0;else failures++;
+  const next=1-source;
+  if(failures>=2){status("Beide nieuwsbronnen tijdelijk niet beschikbaar. Nieuwe poging over 30 seconden.");later(()=>startSource(0),30000);}
+  else{status(next===1?"Journaal in Makkelijke Taal wordt geopend…":"Nieuwe ronde · NOS Nieuws wordt geopend…");later(()=>startSource(next),600);}
+}
+function beginPlaying(data){
+  const actualIndex=getPosition();
+  // Drop late events from a video that we already moved away from.
+  if(actualIndex<position)return;
+  position=actualIndex;
+  const id=data.video_id||"";
+  if(!id){phase="loading";later(()=>retryStart("Video-informatie ontbreekt."),12000);return;}
+  if(played&&active===id){phase="playing";clearTimer();return;}
+  active=id;title=data.title||"";
+  if(seen.has(id)||tried.has(id)||skipTitle(title,data)){
+    tried.add(id);skipped++;phase="between";status("Extra of eerder getoonde video overgeslagen.");later(nextCandidate,300);return;
+  }
+  clearTimer();phase="playing";played=true;everPlayed=true;retries=0;
+  lastTime=-1;lastMovement=Date.now();display();
+  status(title||CHANNELS[source].name);
+}
+function completedVideo(){
+  if(!played)return;
+  clearTimer();played=false;seen.add(active);completed++;failures=0;phase="between";progress(100);
+  if(completed>=CHANNELS[source].count)return finishSource();
+  later(nextCandidate,250);
 }
 function onState(e){
-  const s=e.data;
-  if(["playlist","cue"].includes(phase)){if(s===5)cued=true;return;}
-  if(!["loading","playing","retry"].includes(phase))return;
-  const data=getData();
-  if(data.video_id&&data.video_id!==active)return;
+  if(phase==="between"||phase==="boot")return;
+  if(!ready&&e.target){player=e.target;ready=true;applySound();}
+  const s=e.data,data=getData();
   if(s===1){
-    clear();phase="playing";havePlayed=true;lastMovement=Date.now();
-    title=data.title||title;
-    if(skipTitle(title,data)){candidateFailed("Geen nieuwsuitzending.");return;}
-    status(title||CHANNELS[source].name);
-  }else if(s===0&&havePlayed){
-    clear();havePlayed=false;completed++;sourceSuccesses++;failures=0;phase="next";progress(100);
-    timer=setTimeout(pickNext,300);
-  }else if(s===2 && havePlayed){
-    // No unattended stall on an otherwise playable video. Respect the viewer's pause briefly.
+    // Native playlists may advance before the separate ended event arrives.
+    if(played&&data.video_id&&data.video_id!==active){seen.add(active);completed++;played=false;if(completed>=CHANNELS[source].count)return finishSource();}
+    beginPlaying(data);
+  }else if(s===0&&played){completedVideo();}
+  else if(s===2&&played){
     phase="loading";status("Gepauzeerd · automatische hervatting");
-    clear();const token=++serial;
-    timer=setTimeout(()=>{if(token===serial&&phase==="loading"){try{player.playVideo();}catch{return recoverPlayback("Hervatten mislukt.");} timer=setTimeout(()=>{if(token===serial&&phase==="loading")recoverPlayback("Hervatten duurde te lang.");},18000);}},15000);
+    later(()=>{try{player.playVideo();}catch{}if(phase==="loading")later(()=>retryStart("Hervatten lukt niet."),15000);},15000);
   }
 }
 function onError(e){
-  if(phase==="playlist"){
-    if(source===0){
-      playlistError=true;lastMovement=Date.now();status("NOS-video niet beschikbaar · alternatieve video zoeken…");
-    }else sourceFailed("YouTube-videolijst niet beschikbaar.");
-  }
-  else if(["cue","loading","retry","playing"].includes(phase))candidateFailed("Deze video kan niet worden ingesloten (YouTube "+e.data+").");
+  if(phase==="between")return;
+  const d=getData();if(d.video_id)tried.add(d.video_id);
+  failCandidate("Video niet beschikbaar (YouTube "+e.data+").");
 }
-function onBlocked(){
-  if(phase==="loading"||phase==="playing")recoverPlayback("Autoplay niet toegestaan.");
-}
-function startApi(){
+function init(){
   if(location.protocol==="file:"){status("Open de pagina via GitHub Pages (HTTPS), niet als los bestand.");return;}
-  // Explicit iframe with a valid HTTPS referring origin for YouTube error 153 prevention.
-  const url=new URL("https://www.youtube.com/embed");
-  const opts={enablejsapi:"1",origin:location.origin,listType:"playlist",list:CHANNELS[1].channel.replace(/^UC/,"UU"),autoplay:"0",playsinline:"1",rel:"0",cc_load_policy:"1",cc_lang_pref:"nl"};
-  for(const [k,v] of Object.entries(opts))url.searchParams.set(k,v);
-  $("player").src=url.href;
-  window.onYouTubeIframeAPIReady=()=>{
-    try{
-      player=new YT.Player("player",{events:{
-        onReady:()=>{ready=true;clearTimeout(reloader);lastPlaylistKey="playlist:"+CHANNELS[1].channel.replace(/^UC/,"UU");applySound();cycleSource(0);},
-        onStateChange:onState,onError,onAutoplayBlocked:onBlocked
-      }});
-    }catch{status("Videospeler kon niet openen. Nieuwe poging volgt.");}
-  };
+  window.onYouTubeIframeAPIReady=()=>{apiReady=true;clearTimeout(watchdog);startSource(0);};
   const script=document.createElement("script");script.src="https://www.youtube.com/iframe_api";script.async=true;
-  script.onerror=()=>status("YouTube niet bereikbaar. Automatische nieuwe poging volgt.");
+  script.onerror=()=>status("YouTube-speler kon niet laden. Nieuwe poging volgt.");
   document.head.appendChild(script);
-  reloader=setTimeout(()=>{if(!ready){status("Speler nog niet beschikbaar. Pagina wordt vernieuwd…");location.reload();}},45000);
+  watchdog=setTimeout(()=>{if(!apiReady)location.reload();},25000);
 }
-$("sound").addEventListener("click",()=>{muted=!muted;wantSound=!muted;applySound();if(phase==="loading"||phase==="retry"){try{player.playVideo();}catch{}}});
-$("skip").addEventListener("click",()=>{if(["playing","loading","retry","cue"].includes(phase)){if(havePlayed&&phase==="playing"){completed++;sourceSuccesses++;}havePlayed=false;pickNext();}});
+$("sound").addEventListener("click",()=>{muted=!muted;applySound();if(phase==="loading"&&ready){try{player.playVideo();}catch{}}});
+$("skip").addEventListener("click",()=>{if(phase==="playing"&&played)completedVideo();else if(phase==="loading"){skipped++;nextCandidate();}});
 $("fullscreen").addEventListener("click",async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}catch{status("Volledig scherm niet beschikbaar.");}});
 setInterval(()=>{
-  if(!ready||phase!=="playing")return;
+  if(!ready||!player||!["playing","loading"].includes(phase))return;
   try{
-    const t=player.getCurrentTime(), d=player.getDuration(), state=player.getPlayerState();
+    const t=player.getCurrentTime(),d=player.getDuration(),s=player.getPlayerState(),data=getData();
+    if(phase==="loading"){if(s===1&&data.video_id)onState({data:1});return;}
+    if(data.video_id&&data.video_id!==active){onState({data:1});return;}
     if(d>0)progress(t/d*100);
     if(t>lastTime+.2){lastTime=t;lastMovement=Date.now();}
-    if(state===0&&havePlayed)onState({data:0});
-    else if(Date.now()-lastMovement>90000&&state!==2)recoverPlayback("Video reageert niet.");
+    if(s===0&&played)completedVideo();
+    else if(Date.now()-lastMovement>60000&&s!==2)retryStart("Video reageert niet.");
   }catch{}
 },1500);
-display();applySound();startApi();
+display();applySound();init();
