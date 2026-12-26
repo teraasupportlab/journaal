@@ -1,4 +1,4 @@
-JournAAl v2 – volledig automatische nieuwsronde
+JournAAl v3 – volledig automatische nieuwsronde
 =================================================
 
 1. Pak de ZIP uit en upload index.html, style.css en app.js naar de
@@ -13,7 +13,11 @@ JournAAl v2 – volledig automatische nieuwsronde
    De optionele knop Geluid aan is niet nodig voor de automatische lus.
 
 RONDE
-- Drie recente uploads van het officiële NOS-kanaal (nieuwsfragmenten).
+- Drie recente reguliere video's van het officiële NOS-kanaal (nieuwsfragmenten).
+- De speler probeert eerst de reguliere video's (zonder Shorts), daarna alle
+  uploads en ten slotte de kanaalfeed. Als de eerste video niet insluitbaar is,
+  probeert hij andere afspeellijstposities en kandidaten. De reservebron
+  is afhankelijk van de beschikbaarheid bij YouTube.
 - Eén recente upload van NOS Journaal in Makkelijke Taal.
 - Na het daadwerkelijke einde van de video volgt de volgende.
 - Na afloop worden de actuele uploads-afspeellijsten opnieuw opgevraagd.
@@ -38,5 +42,5 @@ Controleer voor gebruik op openbare schoolbeeldschermen de benodigde
 gebruiksrechten en het schoolbeleid.
 
 Technische controle: de JavaScript-syntaxis en gesimuleerde afspeelcyclus
-zijn lokaal getest; daadwerkelijk afspelen via YouTube op de gepubliceerde
+zijn lokaal gesimuleerd; daadwerkelijk afspelen via YouTube op de gepubliceerde
 GitHub Pages-pagina moet nog worden gecontroleerd.

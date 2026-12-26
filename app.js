@@ -7,7 +7,15 @@ const $=id=>document.getElementById(id);
 const valid=id=>/^[\w-]{11}$/.test(id||"");
 let player, ready=false, source=0, phase="boot", candidates=[], seen=new Set(), completed=0, active="", title="";
 let serial=0, timer=0, poll=0, reloader=0, oldList="", cued=false, attempt=0, havePlayed=false;
-let lastTime=-1, lastMovement=Date.now(), failures=0, sourceSuccesses=0, lastPlaylistSource=0;
+let lastTime=-1, lastMovement=Date.now(), failures=0, sourceSuccesses=0;
+let playlistOptions=[], playlistIndex=0, playlistOffset=0, lastPlaylistKey="", playlistKey="";
+let playlistError=false, lastPlaylistSource=1;
+const regularLists=[
+  {listType:"playlist",list:"UULF5xziMuoFAOpX9mwUVhe2Jw",label:"reguliere NOS-video's"},
+  {listType:"playlist",list:"UU5xziMuoFAOpX9mwUVhe2Jw",label:"alle NOS-uploads"},
+  {listType:"user_uploads",list:"NOS",label:"NOS-kanaal"}
+];
+const offsets=[0,1,3];
 let wantSound=new URLSearchParams(location.search).get("geluid")==="aan", muted=!wantSound;
 const status=s=>$("status").textContent=s;
 const clear=()=>{clearTimeout(timer);clearInterval(poll);timer=0;poll=0;};
@@ -37,22 +45,54 @@ function getData(){try{return player.getVideoData()||{}}catch{return {}}}
 function getList(){try{return (player.getPlaylist()||[]).filter(valid)}catch{return []}}
 function cycleSource(i){
   if(!ready)return;
-  clear();const token=++serial;
-  const sameInitialSource=lastPlaylistSource===i;
+  clear();++serial;
   source=i;phase="playlist";completed=0;active="";title="";seen=new Set();candidates=[];cued=false;sourceSuccesses=0;
-  display();status("Nieuwste video's zoeken…");
+  playlistOptions=i===0?regularLists:[{listType:"playlist",list:CHANNELS[i].channel.replace(/^UC/,"UU"),label:"Makkelijke Taal"}];
+  playlistIndex=0;playlistOffset=0;
+  display();requestPlaylist();
+}
+function requestPlaylist(){
+  clear();
+  if(playlistIndex>=playlistOptions.length)return finishSource();
+  const choice=playlistOptions[playlistIndex];
+  const index=source===0?offsets[playlistOffset]:0;
+  playlistKey=choice.listType+":"+choice.list;
+  const token=++serial;
+  phase="playlist";cued=false;playlistError=false;active="";title="";
+  oldList=getList().join(",");
+  status("Nieuwste video's zoeken · "+choice.label+"…");
   try{
-    oldList=getList().join(",");
-    player.cuePlaylist({listType:"playlist",list:CHANNELS[i].channel.replace(/^UC/,"UU"),index:0,startSeconds:0});
-  }catch{return sourceFailed("Videolijst niet beschikbaar.");}
+    player.cuePlaylist({listType:choice.listType,list:choice.list,index,startSeconds:0});
+  }catch{return tryNextPlaylist();}
   poll=setInterval(()=>{
     if(token!==serial||phase!=="playlist")return;
     const ids=getList();
-    if(ids.length&&(cued||sameInitialSource||ids.join(",")!==oldList)){
-      lastPlaylistSource=i;clear();candidates=[...new Set(ids)].slice(0,20);pickNext();
+    // A previous cue may return the old list for a moment. Wait for a new
+    // list or for confirmation that the requested list has been cued.
+    const different=ids.join(",")!==oldList;
+    const sameConfirmed=lastPlaylistSource===source&&cued;
+    if(ids.length&&((different&&(cued||playlistError))||sameConfirmed||(cued&&!lastPlaylistKey))){
+      lastPlaylistKey=playlistKey;lastPlaylistSource=source;clear();
+      candidates=[...new Set(ids)].filter(v=>!seen.has(v)).slice(0,40);
+      if(!candidates.length)return tryNextPlaylist(true);
+      pickNext();
+    }else if(playlistError && source===0){
+      // An unavailable first upload need not make the entire channel unusable.
+      // Let the player publish the new list before retrying at another index.
+      if(Date.now()-lastMovement>1500)tryNextPlaylist();
     }
   },300);
-  timer=setTimeout(()=>{if(token===serial&&phase==="playlist")sourceFailed("Geen videolijst ontvangen.");},18000);
+  timer=setTimeout(()=>{if(token===serial&&phase==="playlist")tryNextPlaylist();},source===0?10000:18000);
+}
+function tryNextPlaylist(exhausted=false){
+  clear();++serial;phase="between";
+  if(source===0&& !exhausted && playlistOffset+1<offsets.length){
+    playlistOffset++;
+  }else{
+    playlistIndex++;playlistOffset=0;
+  }
+  if(playlistIndex>=playlistOptions.length)return sourceFailed("Geen afspeelbare video's uit deze bron.");
+  requestPlaylist();
 }
 function skipTitle(t, data){
   // Skip obvious trailers, live streams and supplementary formats. Do not select by sensitive topics.
@@ -65,7 +105,7 @@ function pickNext(){
   clear();
   if(completed>=CHANNELS[source].count)return finishSource();
   const id=candidates.find(v=>!seen.has(v));
-  if(!id)return finishSource();
+  if(!id)return source===0?tryNextPlaylist(true):finishSource();
   active=id;seen.add(id);title="";phase="cue";attempt=0;cued=false;havePlayed=false;
   const token=++serial;display();status("Video voorbereiden…");
   try{player.cueVideoById({videoId:id,startSeconds:0});}
@@ -149,7 +189,11 @@ function onState(e){
   }
 }
 function onError(e){
-  if(phase==="playlist")sourceFailed("YouTube-videolijst niet beschikbaar.");
+  if(phase==="playlist"){
+    if(source===0){
+      playlistError=true;lastMovement=Date.now();status("NOS-video niet beschikbaar · alternatieve video zoeken…");
+    }else sourceFailed("YouTube-videolijst niet beschikbaar.");
+  }
   else if(["cue","loading","retry","playing"].includes(phase))candidateFailed("Deze video kan niet worden ingesloten (YouTube "+e.data+").");
 }
 function onBlocked(){
@@ -159,13 +203,13 @@ function startApi(){
   if(location.protocol==="file:"){status("Open de pagina via GitHub Pages (HTTPS), niet als los bestand.");return;}
   // Explicit iframe with a valid HTTPS referring origin for YouTube error 153 prevention.
   const url=new URL("https://www.youtube.com/embed");
-  const opts={enablejsapi:"1",origin:location.origin,listType:"playlist",list:CHANNELS[0].channel.replace(/^UC/,"UU"),autoplay:"0",playsinline:"1",rel:"0",cc_load_policy:"1",cc_lang_pref:"nl"};
+  const opts={enablejsapi:"1",origin:location.origin,listType:"playlist",list:CHANNELS[1].channel.replace(/^UC/,"UU"),autoplay:"0",playsinline:"1",rel:"0",cc_load_policy:"1",cc_lang_pref:"nl"};
   for(const [k,v] of Object.entries(opts))url.searchParams.set(k,v);
   $("player").src=url.href;
   window.onYouTubeIframeAPIReady=()=>{
     try{
       player=new YT.Player("player",{events:{
-        onReady:()=>{ready=true;clearTimeout(reloader);applySound();cycleSource(0);},
+        onReady:()=>{ready=true;clearTimeout(reloader);lastPlaylistKey="playlist:"+CHANNELS[1].channel.replace(/^UC/,"UU");applySound();cycleSource(0);},
         onStateChange:onState,onError,onAutoplayBlocked:onBlocked
       }});
     }catch{status("Videospeler kon niet openen. Nieuwe poging volgt.");}
